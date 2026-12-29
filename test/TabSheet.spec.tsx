@@ -160,6 +160,8 @@ describe('TabSheet', () => {
     );
 
     const content = getTabSheet().querySelector('#content-div');
+    // The tab panel is shown asynchronously
+    await until(() => content!.clientWidth > 0);
 
     expect(content?.clientWidth).toBe(600);
     expect(content?.clientHeight).toBe(450);
