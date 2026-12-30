@@ -11,7 +11,7 @@
   "types": "index.d.ts",
   "repository": {
     "type": "git",
-    "url": "github.com/vaadin/react-components"
+    "url": "git+https://github.com/vaadin/react-components.git"
   },
   "scripts": {
     "build": "npm run build:dev && npm run build:code && npm run build:update-packagejson",
