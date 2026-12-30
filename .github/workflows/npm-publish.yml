@@ -4,7 +4,7 @@ run-name: Release ${{ inputs.version }}${{ inputs.dry-run && ' - dry run' || '' 
 # Releases the React components from their version branch, after the web
 # components of the matching version are on npm:
 #   * 24.x and 25.0 - 25.3: @vaadin/react-components and @vaadin/react-components-pro
-#   * 1.x: @hilla/react-components, which uses web components 23.x
+#   * 1.x: @hilla/react-components, that branch has its own variant of this file
 # 25.4 and newer are released from vaadin/web-components.
 #
 # Authentication uses npm trusted publishing (OIDC), no npm token is needed:
@@ -49,6 +49,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       DRY_RUN: ${{ inputs.dry-run }}
+      PACKAGES: '@vaadin/react-components @vaadin/react-components-pro'
     steps:
       - name: Check inputs
         env:
@@ -104,25 +105,6 @@ jobs:
           npm install -g npm@^11.5.1
           echo "node $(node --version) / npm $(npm --version)"
 
-      # Newer branches have two packages in packages/, 1.x is a single package.
-      - name: Find packages
-        id: packages
-        run: |
-          set -euo pipefail
-          major="${VERSION%%.*}"
-          if [[ -d packages ]]; then
-            names='@vaadin/react-components @vaadin/react-components-pro'
-            components="$VERSION"
-          else
-            names='@hilla/react-components'
-            # Same calculation as in scripts/package-json-version.ts
-            components="$((major + 22)).${VERSION#*.}"
-          fi
-          echo "Packages: $names, web components: $components"
-          echo "names=$names" >> "$GITHUB_OUTPUT"
-          echo "main=${names%% *}" >> "$GITHUB_OUTPUT"
-          echo "components=$components" >> "$GITHUB_OUTPUT"
-
       # Stable versions get latest-<major>, alpha/beta/rc versions next-<major>,
       # but only if no newer version of that major is published. Otherwise the
       # tag is for the minor, e.g. latest-25.1, so that releasing an old line
@@ -130,12 +112,10 @@ jobs:
       # belong to newer Vaadin versions.
       - name: Choose npm dist-tag
         id: tag
-        env:
-          PACKAGE: ${{ steps.packages.outputs.main }}
         run: |
           set -euo pipefail
           # Fails the release if the published versions can't be read
-          npm view "$PACKAGE" versions --json > "$RUNNER_TEMP/versions.json"
+          npm view "${PACKAGES%% *}" versions --json > "$RUNNER_TEMP/versions.json"
           cat > "$RUNNER_TEMP/dist-tag.cjs" <<'SCRIPT'
           const parse = (version) => {
             const m = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)(\d+))?$/.exec(version);
@@ -166,8 +146,6 @@ jobs:
       # version, so it can be tried with a version that is already released.
       - name: Check for an earlier release attempt
         id: existing
-        env:
-          PACKAGES: ${{ steps.packages.outputs.names }}
         run: |
           set -euo pipefail
           if [[ "$DRY_RUN" == 'true' ]]; then
@@ -196,12 +174,10 @@ jobs:
       # The version script sets all Vaadin web components to this version, so
       # those must be on npm already.
       - name: Check that the web components are published
-        env:
-          COMPONENTS: ${{ steps.packages.outputs.components }}
         run: |
           set -euo pipefail
-          if [[ -z "$(npm view "@vaadin/button@$COMPONENTS" version 2>/dev/null || true)" ]]; then
-            echo "::error::The web components $COMPONENTS are not on npm yet, release those first"
+          if [[ -z "$(npm view "@vaadin/button@$VERSION" version 2>/dev/null || true)" ]]; then
+            echo "::error::The web components $VERSION are not on npm yet, release those first"
             exit 1
           fi
 
@@ -225,25 +201,18 @@ jobs:
           git --no-pager log --oneline -3
           git --no-pager show --stat --oneline HEAD
 
-      # 1.x is built by npm pack itself.
       - name: Build packages
         run: |
           set -euo pipefail
           npm ci --ignore-scripts
+          npm run build
+          npm run validate:build
           mkdir "$RUNNER_TEMP/packages"
-          if [[ -d packages ]]; then
-            npm run build
-            npm run validate:build
-            npm pack --workspaces --pack-destination "$RUNNER_TEMP/packages"
-          else
-            npm pack --pack-destination "$RUNNER_TEMP/packages"
-          fi
+          npm pack --workspaces --pack-destination "$RUNNER_TEMP/packages"
 
       # Checked before the push, so that a bad package never gets tagged.
       - name: Verify packages
         env:
-          PACKAGES: ${{ steps.packages.outputs.names }}
-          COMPONENTS: ${{ steps.packages.outputs.components }}
           DIST_TAG: ${{ steps.tag.outputs.dist-tag }}
         run: |
           set -euo pipefail
@@ -271,9 +240,9 @@ jobs:
               exit 1
             fi
             # All Vaadin dependencies must have the version of this release
-            wrong="$(jq -r --arg v "$COMPONENTS" '.dependencies | to_entries[] | select((.key | startswith("@vaadin/")) and .value != $v) | "\(.key)@\(.value)"' "$unpacked/package.json")"
+            wrong="$(jq -r --arg v "$VERSION" '.dependencies | to_entries[] | select((.key | startswith("@vaadin/")) and .value != $v) | "\(.key)@\(.value)"' "$unpacked/package.json")"
             if [[ -n "$wrong" ]]; then
-              echo "::error::$name has dependencies with another version than $COMPONENTS:" $wrong
+              echo "::error::$name has dependencies with another version than $VERSION:" $wrong
               exit 1
             fi
             # npm refuses a dry run of a version that is already published
@@ -304,7 +273,6 @@ jobs:
       - name: Publish to npm
         if: ${{ !inputs.dry-run }}
         env:
-          PACKAGES: ${{ steps.packages.outputs.names }}
           DIST_TAG: ${{ steps.tag.outputs.dist-tag }}
         run: |
           set -euo pipefail
@@ -324,14 +292,13 @@ jobs:
         if: always()
         env:
           DIST_TAG: ${{ steps.tag.outputs.dist-tag }}
-          PACKAGES: ${{ steps.packages.outputs.names }}
           TAGGED: ${{ steps.existing.outputs.tagged }}
         run: |
           {
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Version | \`$VERSION\` |"
-            echo "| Packages | \`${PACKAGES:-unknown}\` |"
+            echo "| Packages | \`$PACKAGES\` |"
             echo "| npm dist-tag | \`${DIST_TAG:-unknown}\` |"
             echo "| Published from existing tag | \`${TAGGED:-false}\` |"
             echo "| Dry run | \`$DRY_RUN\` |"
