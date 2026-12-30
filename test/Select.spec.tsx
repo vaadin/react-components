@@ -35,7 +35,7 @@ describe('Select', () => {
 
     await user.click(valueButton);
 
-    const overlay = await findByQuerySelector('vaadin-select-overlay');
+    const overlay = await findByQuerySelector('vaadin-select-overlay:not([closing])');
     expect(overlay).to.have.text('FooBar');
   }
 
