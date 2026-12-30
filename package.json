@@ -22,7 +22,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "github.com/vaadin/react-components"
+    "url": "git+https://github.com/vaadin/react-components.git"
   },
   "author": "Vaadin Ltd.",
   "license": "(Apache-2.0 OR SEE LICENSE IN https://vaadin.com/commercial-license-and-service-terms)",
